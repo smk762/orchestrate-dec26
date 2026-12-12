@@ -47,6 +47,14 @@ jobs:
         python-version: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
+      # The creative tests extract video frames; they fail (not skip) without ffmpeg.
+      - name: Install ffmpeg
+        working-directory: .
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
