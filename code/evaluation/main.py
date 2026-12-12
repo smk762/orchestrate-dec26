@@ -1,12 +1,11 @@
-"""Entry point for the evaluator (not implemented yet)."""
+"""Entry point for the evaluator; the logic lives in ``campaign_agent.evaluate_cli``."""
 
 import sys
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-def main() -> int:
-    print("evaluator: not implemented yet", file=sys.stderr)
-    return 2
-
+from campaign_agent.evaluate_cli import main
 
 if __name__ == "__main__":
     sys.exit(main())
