@@ -52,8 +52,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         "--output",
         type=Path,
         default=None,
-        help="output CSV (default: <repo>/output.csv for a full run, "
-        "<run-dir>/output.csv when --cases or --limit is given)",
+        help="output CSV (default: <repo>/output.csv only for a live full run over the scored "
+        "request file; otherwise <run-dir>/output.csv)",
     )
     p.add_argument("--cases", default=None, help="comma-separated case ids to run")
     p.add_argument("--limit", type=int, default=None, help="run only the first N cases")
@@ -287,7 +287,19 @@ def main(
         Plan.model_validate(json.loads((plans_dir / f"{c}.json").read_text("utf-8"))["plan"])
         for c in selected
     ]
-    output = args.output or (run_dir / "output.csv" if partial else repo_root() / "output.csv")
+    # Invariant: only a live, full run over the scored request file may write the submission
+    # file at the repo root. Offline, partial and sample runs stay inside their run directory.
+    is_submission_run = (
+        mode == "live"
+        and not partial
+        and requests_csv.resolve() == (dataset_dir() / "marketing_requests.csv").resolve()
+    )
+    output = args.output or (
+        repo_root() / "output.csv" if is_submission_run else run_dir / "output.csv"
+    )
+    if mode != "live" and output.resolve() == (repo_root() / "output.csv").resolve():
+        say("refusing to write the submission output.csv from a non-live run")
+        return EXIT_CONFIG
     write_output(plans, output)
     expected = requests_csv
     if partial:

@@ -381,3 +381,98 @@ def test_views_are_built_once_per_case(repo: Repository) -> None:
     # Every tool reads the same CaseView: the gate hides the same rows for all of them.
     view = visible_at(repo.load_case("case_01"))
     assert view.hidden_counts == visible_at(repo.load_case("case_01")).hidden_counts
+
+
+# -- the submission file is reserved for live full scored runs ------------------------------
+
+
+def _offline(args: list[str], tmp_path: Path) -> tuple[int, str]:
+    log = tmp_path / "log.txt"
+    with log.open("w") as stream:
+        code = main(["--offline", *args], settings=Settings(), out=stream)
+    return code, log.read_text()
+
+
+def test_offline_full_run_writes_inside_run_dir_not_repo_root(
+    dataset: Path, tmp_path: Path
+) -> None:
+    from campaign_agent.paths import repo_root
+
+    submission = repo_root() / "output.csv"
+    before = submission.read_bytes() if submission.exists() else None
+    run_dir = tmp_path / "run"
+    code, text = _offline(
+        ["--requests", str(dataset / "sample_marketing_requests.csv"), "--run-dir", str(run_dir)],
+        tmp_path,
+    )
+    assert code == 0, text
+    assert (run_dir / "output.csv").exists()
+    after = submission.read_bytes() if submission.exists() else None
+    assert after == before
+
+
+def test_offline_run_refuses_explicit_submission_path(dataset: Path, tmp_path: Path) -> None:
+    from campaign_agent.paths import repo_root
+
+    submission = repo_root() / "output.csv"
+    before = submission.read_bytes() if submission.exists() else None
+    code, text = _offline(
+        [
+            "--requests",
+            str(dataset / "sample_marketing_requests.csv"),
+            "--cases",
+            "case_02",
+            "--run-dir",
+            str(tmp_path / "run"),
+            "--output",
+            str(submission),
+        ],
+        tmp_path,
+    )
+    assert code != 0
+    assert "refusing to write the submission output.csv" in text
+    after = submission.read_bytes() if submission.exists() else None
+    assert after == before
+
+
+def test_evaluator_reads_the_options_the_agent_submits(dataset: Path, tmp_path: Path) -> None:
+    """End to end: an agent run's traces evaluate cleanly (no options_invalid, no fails)."""
+    from campaign_agent.evaluate_cli import main as evaluate_main
+
+    run_dir = tmp_path / "run"
+    code, text = _offline(
+        [
+            "--requests",
+            str(dataset / "sample_marketing_requests.csv"),
+            "--cases",
+            "case_01,case_02,case_12,case_32",
+            "--run-dir",
+            str(run_dir),
+        ],
+        tmp_path,
+    )
+    assert code == 0, text
+    report_dir = tmp_path / "eval"
+    rc = evaluate_main(
+        [
+            "--output",
+            str(run_dir / "output.csv"),
+            "--requests",
+            str(dataset / "sample_marketing_requests.csv"),
+            "--traces",
+            str(run_dir / "traces"),
+            "--usage",
+            str(run_dir / "usage.jsonl"),
+            "--judge",
+            "off",
+            "--report-dir",
+            str(report_dir),
+        ]
+    )
+    assert rc == 0
+    import json as _json
+
+    data = _json.loads((report_dir / "evaluation.json").read_text("utf-8"))
+    text_dump = _json.dumps(data)
+    assert "options_invalid" not in text_dump
+    assert "missing_trace" not in text_dump
