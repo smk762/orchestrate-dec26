@@ -149,6 +149,10 @@ class TraceWriter:
     ) -> None:
         self._emit("final", plan=plan, reason=reason, **extra)
 
+    def outcome(self, **fields: Any) -> None:
+        """What the case produced after the loop: accepted plan or disclosed fallback."""
+        self._emit("outcome", **fields)
+
 
 def read_trace(path: Path) -> list[dict[str, Any]]:
     """Events of a trace file, in order."""

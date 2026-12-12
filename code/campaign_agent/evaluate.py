@@ -36,6 +36,7 @@ from campaign_agent.contract import Comparison, Plan
 from campaign_agent.cutoff import CaseView, visible_at
 from campaign_agent.options import EngineOptions
 from campaign_agent.repository import CaseData
+from campaign_agent.submission import SubmissionError, options_from_wire
 from campaign_agent.testplan import TestInputs
 from campaign_agent.writer import row_to_plan
 
@@ -236,6 +237,13 @@ def declared_options(info: TraceInfo) -> tuple[EngineOptions, str | None]:
     for raw in candidates:
         if raw is None:
             continue
+        # The agent submits options in the strict "wire" shape (every field present, optional
+        # values as zero-or-one-item lists); traces written by code may carry the plain model.
+        if isinstance(raw, Mapping):
+            try:
+                return options_from_wire(raw), None
+            except (SubmissionError, ValueError, KeyError, TypeError):
+                pass
         try:
             return EngineOptions.model_validate(raw), None
         except ValueError as exc:
