@@ -97,6 +97,7 @@ class LLMClient(Protocol):
         effort: str,
         category: str,
         case_id: str | None = None,
+        output_schema: Mapping[str, Any] | None = None,
     ) -> LLMResponse: ...
 
 
@@ -153,8 +154,13 @@ class AnthropicLLM:
         tools: Sequence[Mapping[str, Any]],
         max_tokens: int,
         effort: str,
+        output_schema: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Assemble SDK keyword arguments. Pure, so tests can inspect it without a network."""
+        """Assemble SDK keyword arguments. Pure, so tests can inspect it without a network.
+
+        ``output_schema`` asks for schema-valid JSON in the first text block through
+        ``output_config.format`` (structured outputs), with no forced ``tool_choice``.
+        """
         system_blocks = [dict(b) for b in system]
         if system_blocks:
             # Render order is tools -> system -> messages, so this one breakpoint caches both.
@@ -178,6 +184,11 @@ class AnthropicLLM:
             "thinking": {"type": "adaptive"},
             "output_config": {"effort": effort},
         }
+        if output_schema is not None:
+            request["output_config"]["format"] = {
+                "type": "json_schema",
+                "schema": copy.deepcopy(dict(output_schema)),
+            }
         if tools:
             request["tools"] = [dict(t) for t in tools]
         # No tool_choice (forced choice is a 400 on Sonnet 5.5) and no sampling parameters.
@@ -194,6 +205,7 @@ class AnthropicLLM:
         effort: str,
         category: str,
         case_id: str | None = None,
+        output_schema: Mapping[str, Any] | None = None,
     ) -> LLMResponse:
         request = self.build_request(
             model=model,
@@ -202,6 +214,7 @@ class AnthropicLLM:
             tools=tools,
             max_tokens=max_tokens,
             effort=effort,
+            output_schema=output_schema,
         )
         try:
             if model in self._fallback_models:
@@ -274,6 +287,7 @@ class RecordedRequest:
     effort: str
     category: str
     case_id: str | None
+    output_schema: dict[str, Any] | None = None
 
 
 class ScriptExhaustedError(RuntimeError):
@@ -304,6 +318,7 @@ class ScriptedLLM:
         effort: str,
         category: str,
         case_id: str | None = None,
+        output_schema: Mapping[str, Any] | None = None,
     ) -> LLMResponse:
         with self._lock:
             index = len(self.requests)
@@ -317,6 +332,7 @@ class ScriptedLLM:
                 effort=effort,
                 category=category,
                 case_id=case_id,
+                output_schema=copy.deepcopy(dict(output_schema)) if output_schema else None,
             )
             self.requests.append(request)
             if callable(self._script):
