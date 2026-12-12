@@ -1,0 +1,55 @@
+[project]
+name = "campaign-agent"
+version = "0.1.0"
+description = "LLM agent that turns campaign evidence into budget allocation plans."
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic",
+    "python-dotenv",
+    "pydantic>=2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "hypothesis",
+    "ruff",
+    "mypy",
+    "pytest-cov",
+]
+
+[tool.uv]
+# The agent ships as a plain directory inside code.zip, not as a wheel.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = [
+    "unit: fast isolated tests of a single module",
+    "property: Hypothesis property-based tests",
+    "integration: tests that read the real dataset/ inputs",
+]
+
+[tool.coverage.run]
+source = ["campaign_agent"]
+
+[tool.coverage.report]
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if __name__ == .__main__.:",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
