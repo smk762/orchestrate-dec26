@@ -285,3 +285,54 @@ def test_scripted_llm_callable_script() -> None:
 
 def test_refusal_helper() -> None:
     assert refusal_response("cyber").stop_details == {"type": "refusal", "category": "cyber"}
+
+
+def test_output_schema_becomes_structured_output_format() -> None:
+    schema = {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]}
+    llm = AnthropicLLM(client=FakeSDK())
+    req = llm.build_request(
+        model="m",
+        system=SYSTEM,
+        messages=MESSAGES,
+        tools=[],
+        max_tokens=5,
+        effort="low",
+        output_schema=schema,
+    )
+    assert req["output_config"] == {
+        "effort": "low",
+        "format": {"type": "json_schema", "schema": schema},
+    }
+    assert "tool_choice" not in req and "tools" not in req
+    plain = llm.build_request(
+        model="m", system=SYSTEM, messages=MESSAGES, tools=[], max_tokens=5, effort="low"
+    )
+    assert plain["output_config"] == {"effort": "low"}
+
+
+def test_output_schema_reaches_the_sdk_and_scripted_double() -> None:
+    sdk = FakeSDK()
+    schema = {"type": "object"}
+    AnthropicLLM(client=sdk).complete(
+        model="m",
+        system=SYSTEM,
+        messages=MESSAGES,
+        tools=[],
+        max_tokens=5,
+        effort="low",
+        category="judge",
+        output_schema=schema,
+    )
+    assert sdk.calls[0][1]["output_config"]["format"]["schema"] == schema
+    scripted = ScriptedLLM([text_response("{}")])
+    scripted.complete(
+        model="m",
+        system=[],
+        messages=MESSAGES,
+        tools=[],
+        max_tokens=5,
+        effort="low",
+        category="judge",
+        output_schema=schema,
+    )
+    assert scripted.requests[0].output_schema == schema
