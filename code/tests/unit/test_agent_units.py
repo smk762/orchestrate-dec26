@@ -364,6 +364,12 @@ def test_check_returns_soft_findings_once() -> None:
     assert s.state.accepted and s.state.accepted_soft == first[:-1]
 
 
+def test_force_only_settles_a_tie() -> None:
+    s = CaseSession(visible_at(_tie_case()))
+    forced = {**DEFAULT_OPTIONS, "force_only": [{"ad_id": "ad_a", "scope_id": ""}]}
+    assert s.check(submission(options=forced)) == []
+
+
 def test_check_hard_findings_always_return() -> None:
     s = session()
     bad = submission(

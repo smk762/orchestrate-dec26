@@ -312,6 +312,7 @@ class _Checker:
             if r.reference or r.source_id
         }
         excluded_ads = {e.ad_id for e in self.opts.exclude}
+        excluded_ads |= {t.ad_id for t in self.opts.force_only}
         for group in self.result.ties:
             amounts = {per_pair.get(k, 0) for k in group}
             ads = {a for a, _ in group}

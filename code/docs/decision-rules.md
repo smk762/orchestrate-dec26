@@ -218,7 +218,8 @@ Each message names the fix.
   - A missing metric row.
   - An allocation that differs from the solver under the declared options.
   - A fundable candidate left unfunded in greedy mode.
-  - A tie with no creative recommendation to settle it.
+  - A tie with nothing to settle it: no creative recommendation with a reference, and no
+    `exclude` or `force_only` naming a tied ad.
 
 On the scored set, the default plan has no hard violations in any of the 500 cases. The only soft
 finding is `unresolved_tie`, in 31 cases.
