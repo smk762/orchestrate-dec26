@@ -18,3 +18,5 @@ __pycache__/
 .cache/
 .claude/
 /code/runs/
+/code/evaluation/evaluation.json
+/code/evaluation/judge_usage.jsonl

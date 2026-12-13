@@ -134,6 +134,18 @@ Defaults are in `config.py` and can be overridden with `ORCH_*` variables (`ORCH
 
 Pilot figures (2026-12-13, Sonnet 5.5 agent, not the final run): on ten worked samples, allocations, unallocated budget and all 52 metric rows matched the worked answers, and comparison entries matched, with no repairs and no fallbacks. A case took about 2.8 model calls and about $0.039. Seven scored cases from the judgement families (shared cap, single block, full-budget alternative, creative tie, creative gate, worst-case bound, fixed options) all resolved to the expected option choice. The Haiku judge cost about $0.0006 per case. The final run's figures are in `evaluation/usage_report.md`.
 
+### The submitted run
+
+The submitted `output.csv` comes from one live run over the 500 requests on 2026-12-13, followed by a second attempt at 21 of them.
+
+- First pass: 500 plans submitted by the agent, no coded fallbacks, $15.99 (about $0.032 per case).
+- A review of 74 of those cases (every case where a creative decided the plan, plus the lowest judge scores) found no plan it disagreed with. It did find 12 cases where the agent had sampled a whole video when only a window of it is played. The prompt was changed to inspect the played window and to treat a stated creative requirement as a gate, and 21 cases were run again with it.
+- 19 of the 21 new plans are in the output. Their allocations are the same as in the first pass; the evidence and wording differ. For `case_595` and `case_643` the first-pass plan was kept, because the second attempt left unfunded an ad that the records support. The second attempts for those two are not in the output or the traces.
+- `output.csv` was then written by the run command with `--resume` from the stored plans. No row was edited by hand.
+- The usage ledger records every model call, including the 21 first attempts that were replaced and the 2 second attempts that were not used: 1,455 Sonnet calls, $17.51. The per-request average in `evaluation/usage_report.md` is therefore a little higher than the cost of one pass.
+- The prompt in `campaign_agent/prompts/system.md` is one edit newer than the one any case ran with. After the second attempts, the gate paragraph was narrowed so that a defect the requirement does not mention leads to a correction, not an exclusion. No case was run with that wording, so a fresh run can differ from the submitted one on such cases.
+- Evaluation of the final output: 445 pass, 55 pass with warnings, 0 fail with the Haiku judge on (52 of the 55 are judge scores below the pass line; 3 are code warnings). With the judge off: 497 pass, 3 pass with warnings. The usage report counts the judge pass that produced these reports ($0.24); an earlier judge pass over the first-pass output cost $0.23 and is not in it.
+
 What varies between runs: the model's wording (rationale, findings, recommendations), which extra records it cites, whether it inspects a creative, and the options it chooses on judgement cases. What does not vary: for the same options, allocations, unallocated budget, metrics, evidence references and test figures, because code computes them. Concurrency changes the order of lines in `usage.jsonl` but not any plan. A rerun can therefore differ in text and, on a hard judgement call, in an option and the numbers that follow from it. Fallback counts can differ with API availability.
 
 What is cached: the Anthropic prompt cache holds the tools and system prompt (identical for every case) and the latest message of each turn, which lowers cost and shows in the cache columns of the usage report. Creative frames are cached on disk by file hash. Nothing else is cached, and results are not reused between runs except through `--resume`.
