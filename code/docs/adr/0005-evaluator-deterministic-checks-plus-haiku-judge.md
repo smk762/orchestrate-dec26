@@ -26,7 +26,17 @@ proposed-test design and arithmetic, quotes and timestamps via `claims`) and dec
 Each finding has a severity (fail, warn, info), a short code and the trace step numbers or source
 ids it refers to. Retrieval is checked by what a tool returns: ad copy and CTA text come with
 `get_case_overview`, so only a video timestamp (needs `get_video_segments` or `inspect_creative`)
-or an image or frame detail (needs `inspect_creative`) raises `creative_not_retrieved`. An
+or an image or frame detail (needs `inspect_creative`) raises `creative_not_retrieved`. The
+image rule fires only when the text says what an image, frame or shot shows or contains; naming
+the image as something to keep fixed ("keep the image unchanged", `held_fixed: ["image"]`) does
+not. Numbers in an analyzed comparison's finding are matched against the engine's pooled per-arm
+values, each arm's per-delivery values (also in ineligible scopes), counts from earlier superseded
+reports, the request's limit, budget and unit values, and the numbers in the question; ids,
+dates, ranges, durations and explicit arithmetic on matched operands are not measurements, and
+what remains is `comparison_number_unmatched`. Citing a limit that is reported but not yet in
+effect is `info` (`announced_limit_cited_as_not_in_force`) when the citing evidence detail says it
+is not in force, and stays a `warn` (`limit_not_in_force`) when it does not, or when an allocation
+for that ad and scope equals the announced amount. An
 analyzed comparison with no `varied` or `held_fixed`, and a proposed test with fewer than two
 arms, no `varied`, no `held_fixed` or no decision rule, are fails with one code,
 `comparison_incomplete`. By default only the requests that have an output row are evaluated and
