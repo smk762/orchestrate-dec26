@@ -223,6 +223,22 @@ def test_assemble_fills_numbers_and_arms() -> None:
     [
         ({"status": "analyzed", "comparison_id": ""}, "recorded comparison_id"),
         ({"status": "proposed", "comparison_id": "ab-1"}, 'comparison_id ""'),
+        ({"status": "analyzed", "comparison_id": "ab-1"}, "fill `varied`"),
+        (
+            {"status": "analyzed", "comparison_id": "ab-1", "varied": ["x"], "held_fixed": ["y"]},
+            "`finding` is empty",
+        ),
+        ({"status": "proposed", "comparison_id": ""}, "two named arms"),
+        (
+            {
+                "status": "proposed",
+                "comparison_id": "",
+                "arms": ["a", "b"],
+                "varied": ["x"],
+                "held_fixed": ["y"],
+            },
+            "needs a `decision_rule`",
+        ),
     ],
 )
 def test_assemble_rejects_bad_comparison_ids(comparison: dict[str, Any], message: str) -> None:
@@ -528,9 +544,9 @@ def test_scoring_detects_differences() -> None:
                     "status": "analyzed",
                     "comparison_id": "ab-1",
                     "arms": [],
-                    "varied": [],
-                    "held_fixed": [],
-                    "finding": "",
+                    "varied": ["image"],
+                    "held_fixed": ["copy"],
+                    "finding": "Arm one cost less.",
                     "decision_rule": "",
                     "test": [],
                 }
