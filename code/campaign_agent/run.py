@@ -235,6 +235,7 @@ def main(
         )
 
     causes: Counter[str] = Counter()
+    errors: dict[str, str] = {}
     stop_reason: str | None = None
     queue = iter(pending)
     exhausted = False
@@ -261,6 +262,12 @@ def main(
                 except LLMAuthError as exc:
                     stop_reason = f"authentication failed: {exc}"
                     continue
+                except Exception as exc:
+                    # One broken case must not abort the run and drop the outcomes of the cases
+                    # that finished beside it; it stays without a plan and the run is incomplete.
+                    errors[case_id] = f"{type(exc).__name__}: {exc}"[:300]
+                    say(f"  {case_id}: ERROR {errors[case_id]} (no plan written)")
+                    continue
                 (plans_dir / f"{case_id}.json").write_text(
                     json.dumps(outcome.to_json(), ensure_ascii=False, indent=1), encoding="utf-8"
                 )
@@ -277,8 +284,9 @@ def main(
     missing = [c for c in selected if _load_plan(plans_dir / f"{c}.json") is None]
     if stop_reason or missing:
         say(usage_table(full_usage, len(selected) - len(missing)))
+        why = stop_reason or (f"{len(errors)} case(s) raised an error" if errors else "cases left")
         say(
-            f"INCOMPLETE: {stop_reason or 'cases left'}; {len(missing)} case(s) without a plan. "
+            f"INCOMPLETE: {why}; {len(missing)} case(s) without a plan. "
             f"Rerun with --resume (and a higher --max-spend-usd if the cap stopped it)."
         )
         return EXIT_INCOMPLETE

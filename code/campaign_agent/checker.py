@@ -330,11 +330,19 @@ class _Checker:
         scope_used: dict[str, int] = defaultdict(int)
         for (_, s), c in per_pair.items():
             scope_used[s] += c
+        shared_ads = self.opts.shared_cap_ad_ids
+        shared_left: int | None = None
+        if self.opts.shared_cap_usd is not None:
+            shared_left = to_cents(self.opts.shared_cap_usd) - sum(
+                c for (a, _), c in per_pair.items() if not shared_ads or a in shared_ads
+            )
         for row in self.result.metrics:
             if row.key in per_pair or gate(view, row, self.opts) is not None:
                 continue
             scope = view.scope(row.scope_id)
             room = [budget_left]
+            if shared_left is not None and (not shared_ads or row.ad_id in shared_ads):
+                room.append(shared_left)  # a declared shared cap that is used up leaves no room
             if scope is not None and scope.max_spend_usd is not None:
                 room.append(to_cents(scope.max_spend_usd) - scope_used[row.scope_id])
             limit = view.current_limit(row.scope_id, row.ad_id)

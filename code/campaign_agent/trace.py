@@ -90,7 +90,16 @@ class TraceWriter:
         self.path = Path(trace_dir) / f"{case_id}.jsonl"
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._seq = len(read_trace(self.path)) if self.path.exists() else 0
+        # Count lines rather than parse them: a line cut short by a killed run must not stop the
+        # case from being rerun.
+        self._seq = 0
+        if self.path.exists():
+            text = self.path.read_text(encoding="utf-8", errors="replace")
+            self._seq = sum(1 for line in text.splitlines() if line.strip())
+            if text and not text.endswith("\n"):
+                # Close the cut line so the next event starts on a line of its own.
+                with self.path.open("a", encoding="utf-8", newline="") as handle:
+                    handle.write("\n")
 
     def _emit(self, event: str, **fields: Any) -> dict[str, Any]:
         with self._lock:
