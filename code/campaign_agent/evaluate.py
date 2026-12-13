@@ -33,6 +33,7 @@ from campaign_agent.claims import (
 from campaign_agent.comparisons import ComparisonAnalysis, analyze_comparison
 from campaign_agent.contract import Comparison, Plan
 from campaign_agent.cutoff import CaseView, visible_at
+from campaign_agent.metrics import pooled_metric
 from campaign_agent.options import EngineOptions
 from campaign_agent.repository import CaseData
 from campaign_agent.submission import SubmissionError, options_from_wire
@@ -273,11 +274,116 @@ def _test_inputs(info: TraceInfo) -> list[TestInputs]:
 
 _PEER_WORDS: Final = re.compile(r"\b(?:peers?|competitors?|competing)\b", re.IGNORECASE)
 # Detail only visible by looking at the creative (copy and CTA come with get_case_overview).
-_IMAGE_WORDS: Final = re.compile(
-    r"\b(?:images?|frames?|thumbnails?|visuals?|on-screen|screenshots?|backgrounds?|logos?|"
-    r"overlays?|photos?|footage|shots?)\b",
+_IMAGE_NOUN: Final = (
+    r"(?:images?|frames?|thumbnails?|visuals?|on-screen(?:\s+text)?|screenshots?|backgrounds?|"
+    r"logos?|overlays?|photos?|footage|shots?)"
+)
+_DESCRIBES_AFTER: Final = re.compile(
+    rf"\b{_IMAGE_NOUN}\s+(?:of|showing|shows|depicts|depicting|displays|displaying|features|"
+    r"featuring|contains|containing|reads|says|with|where|in\s+which|that\s+(?:shows|has))\b",
     re.IGNORECASE,
 )
+_DESCRIBES_BEFORE: Final = re.compile(
+    r"\b(?:shows?|showing|depicts?|depicting|displays?|displaying|pictures?|picturing)\b"
+    rf"[^.;:]{{0,60}}\b{_IMAGE_NOUN}\b|\b(?:the|a|an)\s+{_IMAGE_NOUN}\s*(?::|-)\s*\w",
+    re.IGNORECASE,
+)
+_MODIFIED_IMAGE: Final = re.compile(rf"(?<![,;(])\b([\w'-]+)\s+{_IMAGE_NOUN}\b", re.IGNORECASE)
+# A word before the noun that only labels or holds the image fixed, not what it shows.
+_NEUTRAL_BEFORE: Final = frozenset(
+    [
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+        "same",
+        "existing",
+        "current",
+        "new",
+        "old",
+        "original",
+        "unchanged",
+        "single",
+        "static",
+        "each",
+        "its",
+        "their",
+        "your",
+        "our",
+        "no",
+        "or",
+        "and",
+        "of",
+        "for",
+        "to",
+        "with",
+        "without",
+        "keep",
+        "keeping",
+        "keeps",
+        "kept",
+        "hold",
+        "holding",
+        "retain",
+        "retaining",
+        "leave",
+        "leaving",
+        "use",
+        "using",
+        "on",
+        "in",
+        "at",
+        "by",
+        "from",
+        "as",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "same-day",
+        "control",
+        "treatment",
+        "approved",
+        "supplied",
+        "chosen",
+        "approved",
+        "rest",
+        "only",
+        "both",
+        "either",
+        "neither",
+        "any",
+        "all",
+        "one",
+        "two",
+        "another",
+        "other",
+        "first",
+        "second",
+        "video",
+        "ad",
+        "ads",
+        "cut",
+    ]
+)
+
+
+def _describes_image(text: str) -> bool:
+    """True when the text says what an image, frame or shot shows, not merely that it is kept."""
+    if _DESCRIBES_AFTER.search(text) or _DESCRIBES_BEFORE.search(text):
+        return True
+    for m in _MODIFIED_IMAGE.finditer(text):
+        word = m.group(1).lower()
+        if word in _NEUTRAL_BEFORE or re.fullmatch(r"(?:ad|ab-test|scope|delivery)[_-]\d+", word):
+            continue
+        if word.isdigit():
+            continue
+        return True
+    return False
 
 
 def _agent_text(plan: Plan) -> dict[str, str]:
@@ -367,7 +473,7 @@ def _evidence(
         )
     agent_texts = list(_agent_text(plan).values())
     has_time = any(extract_timestamps(t) for t in agent_texts)
-    has_image = any(_IMAGE_WORDS.search(t) for t in agent_texts)
+    has_image = any(_describes_image(t) for t in agent_texts)
     # Copy and CTA quotes are covered by get_case_overview; only timestamps need segments or
     # inspection, and image or frame detail needs inspection.
     has_segments = bool(_retrieved(info, "segments", before))
@@ -400,39 +506,80 @@ def _evidence(
     return out
 
 
+_NOT_IN_FORCE: Final = re.compile(
+    r"\bnot\s+(?:yet\s+)?(?:in\s+(?:force|effect)|binding|effective)\b"
+    r"|\bafter\s+(?:the\s+)?(?:evidence\s+)?(?:cutoff|as[_ ]of)\b"
+    r"|\b(?:does|do)\s+not\s+(?:constrain|bind|apply)\b",
+    re.IGNORECASE,
+)
+
+
+def _announced_limit(
+    view: CaseView, plan: Plan, where: str, limit_id: str, detail: str, seq: tuple[int, ...]
+) -> Finding:
+    """A cited limit that is announced but not in force: info when the citation says so."""
+    lim = next(x for x in view.announced_limits if x.limit_id == limit_id)
+    in_force = view.current_limit(lim.scope_id, lim.ad_id)
+    announced_amount = lim.max_spend_usd
+    funded_at_announced = (
+        announced_amount is not None
+        and (in_force is None or in_force.max_spend_usd != announced_amount)
+        and any(
+            a.ad_variant_id == lim.ad_id
+            and a.scope.scope_id == lim.scope_id
+            and abs(a.allocation_usd - announced_amount) < 0.005
+            for a in plan.allocations
+        )
+    )
+    if _NOT_IN_FORCE.search(detail) and not funded_at_announced:
+        return Finding(
+            "evidence",
+            "info",
+            "announced_limit_cited_as_not_in_force",
+            f"{where} cites {limit_id}, a limit announced by {view.as_of} but not yet in effect, "
+            "and its detail says it does not bind today.",
+            seq,
+            (limit_id,),
+        )
+    why = (
+        "an allocation for that ad and scope equals the announced amount"
+        if funded_at_announced
+        else "the citation does not say it is not in force"
+    )
+    return Finding(
+        "evidence",
+        "warn",
+        "limit_not_in_force",
+        f"{where} cites {limit_id}, a limit reported by {view.as_of} but not yet in effect; "
+        f"it must not constrain today's plan ({why}).",
+        seq,
+        (limit_id,),
+    )
+
+
 def _sources(case: CaseData, view: CaseView, plan: Plan, info: TraceInfo) -> list[Finding]:
     full = visible_at(case, _FAR_FUTURE).source_ids()
     visible = view.source_ids()
     announced = {lim.limit_id for lim in view.announced_limits}
     seq = (info.submit.seq,) if info.submit is not None else ()
-    cited: list[tuple[str, str]] = [
-        (f"evidence_refs[{i}]", r.source_id) for i, r in enumerate(plan.evidence_refs)
+    cited: list[tuple[str, str, str]] = [
+        (f"evidence_refs[{i}]", r.source_id, r.detail) for i, r in enumerate(plan.evidence_refs)
     ]
     cited += [
-        (f"creative_recommendations[{i}]", r.source_id)
+        (f"creative_recommendations[{i}]", r.source_id, "")
         for i, r in enumerate(plan.creative_recommendations)
         if r.source_id
     ]
     cited += [
-        (f"comparisons[{i}]", c.comparison_id)
+        (f"comparisons[{i}]", c.comparison_id, "")
         for i, c in enumerate(plan.comparisons)
         if c.status == "analyzed" and c.comparison_id
     ]
     out: list[Finding] = []
-    for where, source_id in cited:
+    for where, source_id, detail in cited:
         if source_id in visible:
             if source_id in announced:
-                out.append(
-                    Finding(
-                        "evidence",
-                        "warn",
-                        "limit_not_in_force",
-                        f"{where} cites {source_id}, a limit reported by {view.as_of} but not yet "
-                        "in effect; it must not constrain today's plan.",
-                        seq,
-                        (source_id,),
-                    )
-                )
+                out.append(_announced_limit(view, plan, where, source_id, detail, seq))
         elif source_id in full:
             out.append(
                 Finding(
@@ -522,10 +669,111 @@ def _number_matches(stated: StatedNumber, engine: Iterable[float]) -> bool:
     )
 
 
-def unmatched_numbers(finding: str, analysis: ComparisonAnalysis) -> list[str]:
-    """Numbers stated in a comparison finding that match no engine per-arm value."""
+# Tokens that look like numbers but are not measurements: dates, ranges (age bands such as
+# 25-34, 18+), durations and clock times.
+_NOT_MEASUREMENTS: Final = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}\b"
+    r"|\b\d{1,2}[:.]\d{2}(?::\d{2})?\b(?=\s*(?:am|pm)\b)"
+    r"|(?<![\w$.])\d+(?:\.\d+)?\s*(?:[-\u2013\u2014]|to)\s*\d+(?:\.\d+)?(?![\w%]|\.\d)"
+    r"|(?<![\w$.])\d+\+"
+    r"|(?<![\w$.])\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds?|min|mins|minutes?)\b",
+    re.IGNORECASE,
+)
+_FRACTION: Final = re.compile(
+    r"(?<![\w.])(\d+)\s*(?:/|\bof\b|\bamong\b)\s*(\d+)(?![\w.])", re.IGNORECASE
+)
+_ID_LIST: Final = re.compile(
+    r"\b(?:deliver(?:y|ies)|reports?|ads?|scopes?|limits?|segments?)\s+"
+    r"((?:\d+(?:\s*(?:,|and|&|/)\s*)?)+)",
+    re.IGNORECASE,
+)
+
+
+def _clean(text: str) -> str:
+    """Blank out dates, ranges and durations, and the digits of 'deliveries 698 and 699'."""
+    text = _NOT_MEASUREMENTS.sub(" ", text)
+    return _ID_LIST.sub(lambda m: m.group(0)[: m.start(1) - m.start()] + " ", text)
+
+
+def _id_numbers(view: CaseView) -> frozenset[str]:
+    """Digits of every record id of the case, such as ``698`` for ``delivery_698``."""
+    ids = view.source_ids() | {s.scope_id for s in view.scopes}
+    return frozenset(m.group(1) for i in ids if (m := re.search(r"[_-](\d+)$", i)))
+
+
+def _arm_values(view: CaseView, analysis: ComparisonAnalysis, opts: EngineOptions) -> list[float]:
+    """Per-delivery figures of each arm (also deliveries in ineligible scopes) and every report."""
+    out: list[float] = []
+    for arm in analysis.arms:
+        for delivery_id in arm.delivery_ids:
+            d = view.delivery(delivery_id)
+            if d is None:
+                continue
+            m = pooled_metric(view, d.scope_id, d.ad_id, [d], opts)
+            out.append(m.spend_usd)
+            for optional in (
+                m.qualifying_outcomes,
+                m.primary_value,
+                m.secondary_value,
+                m.numerator,
+                m.denominator,
+            ):
+                if optional is not None:
+                    out.append(float(optional))
+            # Superseded reports: every report visible at the cutoff, not only the latest.
+            out += [
+                float(r.count)
+                for r in view.outcome_reports
+                if r.delivery_id == delivery_id and r.count is not None
+            ]
+            for r in view.secondary_reports:
+                if r.delivery_id == delivery_id:
+                    out += [float(x) for x in (r.numerator, r.denominator) if x is not None]
+                    if r.numerator is not None and r.denominator:
+                        out.append(round(100 * r.numerator / r.denominator, 2))
+    return out
+
+
+def _request_values(view: CaseView) -> list[float]:
+    req = view.request
+    vals = [req.secondary_limit_pct, req.budget_usd, req.outcome_value_usd, req.incentive_cost_usd]
+    return [float(v) for v in vals if v is not None]
+
+
+def unmatched_numbers(
+    finding: str,
+    analysis: ComparisonAnalysis,
+    view: CaseView | None = None,
+    opts: EngineOptions | None = None,
+) -> list[str]:
+    """Measurements stated in a comparison finding that match no known value.
+
+    Known values are the engine's pooled per-arm figures; with ``view`` also each arm's
+    per-delivery figures, earlier superseded reports of those deliveries, the request's limit,
+    budget and unit values, and the numbers in the question (operands of explicit arithmetic
+    such as ``1/101`` or ``0 among 98``). Record ids, dates, ranges and durations are ignored.
+    """
     values = _engine_values(analysis)
-    return [n.text for n in extract_numbers(finding) if not _number_matches(n, values)]
+    ids: frozenset[str] = frozenset()
+    if view is not None:
+        values += _arm_values(view, analysis, opts or EngineOptions())
+        values += _request_values(view)
+        values += [n.value for n in extract_numbers(_clean(view.request.question))]
+        ids = _id_numbers(view)
+    cleaned = _clean(finding)
+    for m in _FRACTION.finditer(cleaned):
+        num, den = float(m.group(1)), float(m.group(2))
+        if (
+            den
+            and _number_matches(StatedNumber(m.group(1), num, 0), values)
+            and _number_matches(StatedNumber(m.group(2), den, 0), values)
+        ):
+            values.append(100 * num / den)
+    return [
+        n.text
+        for n in extract_numbers(cleaned)
+        if not _number_matches(n, values) and not (n.text in ids and n.text.isdigit())
+    ]
 
 
 _GENERIC_SECONDARY: Final = frozenset(
@@ -587,7 +835,7 @@ def _analyzed(
         analysis = analyze_comparison(view, comp.comparison_id, opts)
     except KeyError:
         return []  # the checker reports unknown_comparison
-    bad = unmatched_numbers(comp.finding, analysis)
+    bad = unmatched_numbers(comp.finding, analysis, view, opts)
     if not bad:
         return []
     return [
