@@ -59,15 +59,15 @@ Every option is off by default, and the defaults reproduce the standard rules. T
 **`rationale`**: 2 to 4 plain sentences in the client's terms. Say what is funded and why against the objective and the secondary limit. Say what stays unallocated and why. Say what would change the plan. Use the numbers the tools reported, such as "$5.12 per order", "4% returns against the 8% limit" or "$40 stays unallocated", and do not invent new ones. For example: "Fund the text ad in both eligible markets at $9 per fulfilled order with 4% returns, inside the 8% limit. The video ad is cheaper but its return audit is still pending, so it cannot be booked today. The remaining $30 stays unallocated until that audit settles."
 
 **`comparisons`**:
-- **Analyzed entries** use the recorded `comparison_id` and leave `arms` empty; code fills in the arm ids. In `finding`, give each arm's primary and secondary result with the counts behind them. Say which arms meet the limit and which results are pending, whether the change was isolated, and what the result supports.
+- **Analyzed entries** use the recorded `comparison_id` and leave `arms` empty; code fills in the arm ids. Fill `varied` with what the test changed and `held_fixed` with what it kept the same, as short phrases taken from the test's notes (for example `["video attached versus text only"]` and `["copy", "CTA", "offer", "audience", "placement", "spend"]`). In `finding`, give each arm's primary and secondary result with the counts behind them. Say which arms meet the limit and which results are pending, whether the change was isolated, and what the result supports.
 - **Proposed entries** have an empty `comparison_id` and short arm names. Change one element in `varied`, and list what stays fixed in `held_fixed`: audience, placement, offer, copy, CTA and spend per arm. The `decision_rule` reads like "Switch if <primary> improves and <secondary> stays at or below <limit> after both arms settle." Add a `test` object only when the request gives prices or a result date. Copy prices, dates and counts exactly as stated.
 
-**`creative_recommendations`**: include these only when the request asks about a creative, or when a creative detail decides the allocation.
-- Name the ad, the `element` (opening, copy line, CTA, image detail), and a concrete `proposed_change`.
-- Put the exact evidence in `reference`:
-  - a video window in mm:ss–mm:ss copied from `get_video_segments`;
-  - a copy line quoted exactly;
-  - an image detail you saw.
+**`creative_recommendations`**: include one when the request asks about a creative, when a creative detail decides the allocation, or when a test you propose changes a creative element (an opening, a line of copy, a CTA, an image detail). The proposed comparison says how to test the change. The recommendation is the edit itself, so the client can brief it. A proposed creative test without its recommendation is incomplete.
+- Name the ad, the `element` (opening, copy line, CTA, image detail), and a concrete `proposed_change`. Base the edit on the ad you are funding, or on the winner of the completed comparison, unless the request names another ad: the client improves what is running, and the current version is the control.
+- Put the exact evidence in `reference`. It points at the material the idea comes from:
+  - for a video edit, the window of the footage you want to promote or keep, in mm:ss–mm:ss copied from `get_video_segments` (to open with a later shot, cite that shot's window, not the opening it replaces);
+  - for a copy edit, only the one existing sentence you would replace or sharpen, quoted exactly (not the whole caption);
+  - for an image edit, the detail you saw.
 - Set `source_id` to the segment, ad or test id.
 - For a new creative brief, describe the scene, the headline or copy, and the call to action.
 - Quotes are checked against the records. Quote exactly or paraphrase without quotation marks.

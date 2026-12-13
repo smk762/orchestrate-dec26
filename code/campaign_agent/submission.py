@@ -592,6 +592,14 @@ def _comparison(
         cid = wire.get("comparison_id", "")
         if not cid:
             raise SubmissionError("an analyzed comparison needs its recorded comparison_id")
+        if not varied or not held:
+            raise SubmissionError(
+                f"analyzed comparison {cid}: fill `varied` (what the test changed) and "
+                "`held_fixed` (what it kept the same) as short phrases taken from the test's "
+                "changed_element and held_fixed notes in get_comparisons"
+            )
+        if not str(wire.get("finding", "")).strip():
+            raise SubmissionError(f"analyzed comparison {cid}: `finding` is empty")
         arms = sorted({r.arm_id for r in view.ab_tests if r.comparison_id == cid})
         out = {
             "status": "analyzed",
@@ -605,6 +613,13 @@ def _comparison(
         return out, None
     if wire.get("comparison_id"):
         raise SubmissionError('a proposed comparison must have comparison_id ""')
+    if len(wire.get("arms", [])) < 2 or not varied or not held:
+        raise SubmissionError(
+            "a proposed comparison needs two named arms, `varied` (the one element that "
+            "changes) and `held_fixed` (what stays the same)"
+        )
+    if not str(wire.get("decision_rule", "")).strip():
+        raise SubmissionError("a proposed comparison needs a `decision_rule`")
     out = {
         "status": "proposed",
         "comparison_id": None,
