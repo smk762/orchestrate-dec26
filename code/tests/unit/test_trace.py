@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,14 @@ def test_sequence_continues_when_file_exists(tmp_path: Path) -> None:
     TraceWriter(tmp_path, "C").checker([])
     TraceWriter(tmp_path, "C").checker([])
     assert [e["seq"] for e in read_trace(tmp_path / "C.jsonl")] == [1, 2]
+
+
+def test_cut_last_line_neither_blocks_nor_swallows_the_next_event(tmp_path: Path) -> None:
+    path = tmp_path / "C.jsonl"
+    path.write_text('{"seq": 1, "event": "request"}\n{"seq": 2, "event": "tool_c', encoding="utf-8")
+    TraceWriter(tmp_path, "C").checker([])
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3 and json.loads(lines[2])["seq"] == 3
 
 
 def test_long_result_truncated_with_length_and_hash(tmp_path: Path) -> None:

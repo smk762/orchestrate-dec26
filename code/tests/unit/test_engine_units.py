@@ -457,6 +457,14 @@ def test_checker_comparisons_evidence_and_tests() -> None:
     assert "test_deadline_mismatch" in found
 
 
+def test_used_up_shared_cap_is_not_room_left_unfunded() -> None:
+    case = make_case()
+    options = EngineOptions(shared_cap_usd=30)
+    plan = plan_for(case, options)
+    assert plan.unallocated_budget_usd == 120  # ad_a takes the whole cap; ad_b passes but gets 0
+    assert check_plan(visible_at(case), plan, options) == []
+
+
 def test_checker_soft_rules() -> None:
     case = make_case()
     plan = plan_for(case, allocations=[_alloc("ad_b", "s2", 10)], unallocated_budget_usd=140)

@@ -435,6 +435,38 @@ def test_offline_run_refuses_explicit_submission_path(dataset: Path, tmp_path: P
     assert after == before
 
 
+def test_a_case_that_raises_does_not_abort_the_run(
+    dataset: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import campaign_agent.run as run_module
+
+    real = run_module.run_case
+
+    def flaky(case_id: str, **kwargs: Any) -> CaseOutcome:
+        if case_id == "case_02":
+            raise RuntimeError("boom")
+        return real(case_id, **kwargs)
+
+    run_dir = tmp_path / "run"
+    args = [
+        "--requests",
+        str(dataset / "sample_marketing_requests.csv"),
+        "--cases",
+        "case_01,case_02",
+        "--run-dir",
+        str(run_dir),
+        "--concurrency",
+        "1",
+    ]
+    with monkeypatch.context() as patched:
+        patched.setattr(run_module, "run_case", flaky)
+        code, text = _offline(args, tmp_path)
+    assert code == 3 and "case_02: ERROR RuntimeError: boom" in text
+    assert (run_dir / "plans" / "case_01.json").exists()
+    code, text = _offline([*args, "--resume"], tmp_path)
+    assert code == 0, text
+
+
 def test_evaluator_reads_the_options_the_agent_submits(dataset: Path, tmp_path: Path) -> None:
     """End to end: an agent run's traces evaluate cleanly (no options_invalid, no fails)."""
     from campaign_agent.evaluate_cli import main as evaluate_main

@@ -28,6 +28,7 @@ from campaign_agent.evaluate import (
     unmatched_numbers,
 )
 from campaign_agent.options import EngineOptions, Exclusion, SecondaryOverride
+from campaign_agent.submission import DEFAULT_OPTIONS
 from tests.evaluator_support import TINY_ID, tiny_case, tiny_plan
 
 pytestmark = pytest.mark.unit
@@ -439,6 +440,71 @@ def test_coded_fallback_soft_and_hard_causes() -> None:
     assert ev.fallback and "coded_fallback" in codes(ev, "warn")
     hard = trace(*BASE_ROLES, final={"fallback": True, "reason": "max_turns exhausted"})
     assert "coded_fallback" in codes(evaluate(info=hard), "fail")
+
+
+def test_fallback_is_read_from_the_agent_outcome_event() -> None:
+    """The agent states a fallback in ``outcome``; its ``final`` event has no such field."""
+    events = [
+        {"seq": 1, "event": "request", "case_id": TINY_ID},
+        call(2, "overview"),
+        call(3, "performance"),
+        call(4, "submit", {"options": {"mode": "single_block"}}, error=True),
+        {"seq": 5, "event": "final", "case_id": TINY_ID, "plan": None, "reason": "max_turns"},
+        {
+            "seq": 6,
+            "event": "outcome",
+            "case_id": TINY_ID,
+            "fallback": True,
+            "cause": "max_turns",
+            "options": dict(DEFAULT_OPTIONS),
+        },
+    ]
+    ev = evaluate(info=parse_events(events))
+    assert ev.fallback and "coded_fallback" in codes(ev, "fail")
+    assert ev.options_set == {}  # the fallback's own options, not the rejected submission's
+    raised = [e for e in events if e["event"] != "final"]  # the loop raised: no final event
+    assert "coded_fallback" in codes(evaluate(info=parse_events(raised)))
+
+
+def test_only_the_last_attempt_of_a_rerun_trace_is_scored() -> None:
+    discarded = [
+        {"seq": 1, "event": "request", "case_id": TINY_ID},
+        call(2, "overview", error=True),
+        {"seq": 3, "event": "checker", "violations": ["[hard] x"]},
+        {"seq": 4, "event": "outcome", "case_id": TINY_ID, "fallback": True, "cause": "refusal"},
+    ]
+    rerun = parse_events(discarded + trace(*BASE_ROLES).events)
+    assert not rerun.fallback and rerun.tool_errors == 0 and rerun.repair_rounds == 0
+    assert [s.role for s in rerun.steps] == [*BASE_ROLES, "submit"]
+    assert evaluate(info=rerun).findings == []
+
+
+def test_test_cost_checked_against_the_inputs_the_agent_sends() -> None:
+    """``estimate_test`` and ``submit_plan`` carry test inputs in the wire shape."""
+    test = {
+        "arms": 2,
+        "media_per_arm_usd": 5,
+        "one_time_fees_usd": 0,
+        "total_price_usd": [],
+        "timing": [],
+    }
+    estimated = [
+        call(1, "overview"),
+        call(2, "performance"),
+        call(3, "estimate_test", {"options": dict(DEFAULT_OPTIONS), "test": test}),
+        call(4, "submit", {}),
+    ]
+    submitted = [
+        call(1, "overview"),
+        call(2, "performance"),
+        call(3, "submit", {"comparisons": [{"status": "proposed", "test": [test]}]}),
+    ]
+    wrong = proposed(estimated_cost_usd=17, available_for_test_usd=20, fits_budget=True)
+    right = proposed(estimated_cost_usd=10, available_for_test_usd=20, fits_budget=True)
+    for events in (estimated, submitted):
+        ev = evaluate(tiny_plan(comparisons=[wrong]), parse_events(events))
+        assert "test_cost_mismatch" in codes(ev, "fail")
+        assert not codes(evaluate(tiny_plan(comparisons=[right]), parse_events(events)), "fail")
 
 
 def test_missing_and_unparseable_plan() -> None:

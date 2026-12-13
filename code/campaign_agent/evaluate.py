@@ -36,7 +36,7 @@ from campaign_agent.cutoff import CaseView, visible_at
 from campaign_agent.metrics import pooled_metric
 from campaign_agent.options import EngineOptions
 from campaign_agent.repository import CaseData
-from campaign_agent.submission import SubmissionError, options_from_wire
+from campaign_agent.submission import SubmissionError, options_from_wire, test_inputs_from_wire
 from campaign_agent.testplan import TestInputs
 from campaign_agent.writer import row_to_plan
 
@@ -104,6 +104,7 @@ class TraceInfo:
     steps: list[ToolStep] = field(default_factory=list)
     submit: ToolStep | None = None
     final: dict[str, Any] | None = None
+    outcome: dict[str, Any] | None = None
     checker_rounds: int = 0
     models: tuple[str, ...] = ()
 
@@ -118,7 +119,9 @@ class TraceInfo:
 
     @property
     def fallback(self) -> bool:
-        return bool(self.final and self.final.get("fallback"))
+        # The agent states the fallback in its ``outcome`` event (written after the loop, also
+        # when the loop raised and left no ``final`` event); older traces put it in ``final``.
+        return any(bool(e and e.get("fallback")) for e in (self.outcome, self.final))
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,9 +191,14 @@ def parse_events(events: Sequence[Any], info: TraceInfo | None = None) -> TraceI
     info.present = True
     info.steps = []
     info.final = None
+    info.outcome = None
     info.checker_rounds = 0
     models: dict[str, None] = {}
-    for position, event in enumerate(clean, start=1):
+    # A rerun of a case (--resume, --retry-fallbacks) appends to the same file. Each attempt
+    # starts with a ``request`` event; only the last attempt produced the stored plan.
+    starts = [i for i, e in enumerate(clean) if e.get("event") == "request"]
+    first = starts[-1] if starts else 0
+    for position, event in enumerate(clean[first:], start=first + 1):
         seq = event.get("seq")
         seq = seq if isinstance(seq, int) and not isinstance(seq, bool) else position
         kind = event.get("event")
@@ -217,6 +225,8 @@ def parse_events(events: Sequence[Any], info: TraceInfo | None = None) -> TraceI
                 info.checker_rounds += 1
         elif kind == "final":
             info.final = event
+        elif kind == "outcome":
+            info.outcome = event
     info.models = tuple(models)
     submits = [s for s in info.steps if s.role == "submit"]
     accepted = [s for s in submits if not s.is_error]
@@ -227,6 +237,10 @@ def parse_events(events: Sequence[Any], info: TraceInfo | None = None) -> TraceI
 def declared_options(info: TraceInfo) -> tuple[EngineOptions, str | None]:
     """The options the agent declared: from ``submit_plan`` arguments, else the final event."""
     candidates: list[Any] = []
+    if info.outcome is not None and info.outcome.get("fallback"):
+        # A coded fallback is built under the options its outcome records (the defaults), not
+        # under the options of the submission that was rejected before it.
+        candidates.append(info.outcome.get("options"))
     if info.submit is not None and isinstance(info.submit.arguments, Mapping):
         candidates.append(info.submit.arguments.get("options"))
     if info.final is not None:
@@ -257,14 +271,41 @@ def options_set(opts: EngineOptions) -> dict[str, Any]:
     return data
 
 
-def _test_inputs(info: TraceInfo) -> list[TestInputs]:
+def _wire_test_inputs(view: CaseView, options: Any, test: Any) -> TestInputs:
+    """Test inputs in the agent's wire shape; budget and rollout come from the records."""
+    opts = options if isinstance(options, EngineOptions) else options_from_wire(options or {})
+    rollout = solve(view, opts).allocated_cents / 100
+    return test_inputs_from_wire(
+        test, budget_usd=view.request.budget_usd, rollout_allocated_usd=rollout
+    )
+
+
+def _test_inputs(info: TraceInfo, view: CaseView, opts: EngineOptions) -> list[TestInputs]:
+    """The test inputs the agent stated: in its submission first, then in ``estimate_test`` calls.
+
+    The agent sends both in the wire shape (``submit_plan.comparisons[].test`` and
+    ``estimate_test``'s ``{"options", "test"}``); a flat ``TestInputs`` object is also accepted.
+    """
     out: list[TestInputs] = []
+    if info.submit is not None and isinstance(info.submit.arguments, Mapping):
+        comparisons = info.submit.arguments.get("comparisons")
+        for comparison in comparisons if isinstance(comparisons, list) else []:
+            tests = comparison.get("test") if isinstance(comparison, Mapping) else None
+            for test in tests if isinstance(tests, list) else []:
+                try:
+                    out.append(_wire_test_inputs(view, opts, test))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
     for step in info.steps:
         if step.role != "estimate_test" or step.is_error or not isinstance(step.arguments, Mapping):
             continue
+        args = step.arguments
         try:
-            out.append(TestInputs.model_validate(step.arguments))
-        except ValueError:
+            if isinstance(args.get("test"), Mapping):
+                out.append(_wire_test_inputs(view, args.get("options"), args["test"]))
+            else:
+                out.append(TestInputs.model_validate(args))
+        except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return out
 
@@ -1030,11 +1071,14 @@ def _decision(
 
 
 def _fallback_finding(info: TraceInfo) -> Finding | None:
-    if not info.fallback or info.final is None:
+    if not info.fallback:
         return None
-    reason = str(info.final.get("reason") or "")
+    outcome = info.outcome if info.outcome is not None and info.outcome.get("fallback") else None
+    stated = outcome if outcome is not None else (info.final or {})
+    reason = str(stated.get("cause") or stated.get("reason") or "")
     hard = bool(_HARD_CAUSE.search(reason)) or info.checker_rounds > 0
-    seq = (int(info.final.get("seq") or 0),)
+    position = stated.get("seq")
+    seq = (position if isinstance(position, int) and not isinstance(position, bool) else 0,)
     return Finding(
         "decision",
         "fail" if hard else "warn",
@@ -1160,7 +1204,8 @@ def evaluate_case(
         return ev, art
 
     def run_checker() -> tuple[AllocationResult, list[Violation]]:
-        return solve(view, opts), check_plan(view, plan, opts, test_inputs=_test_inputs(info))
+        tests = _test_inputs(info, view, opts)
+        return solve(view, opts), check_plan(view, plan, opts, test_inputs=tests)
 
     solved = guarded("decision", "checker", run_checker)
     if solved is not None:
