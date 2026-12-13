@@ -52,6 +52,9 @@ class Settings:
     concurrency: int = 4
     # Server-side refusal fallback (beta ``server-side-fallback-2026-07-01``); agent model only.
     refusal_fallback: bool = False
+    # ``strict: true`` on the terminal tool. Off by default: the API rejects the submit schema
+    # under strict mode ("compiled grammar is too large"); the loop validates arguments itself.
+    strict_submit: bool = False
     prices: Mapping[str, ModelPrice] = field(default_factory=lambda: dict(DEFAULT_PRICES))
 
     def __post_init__(self) -> None:
@@ -120,6 +123,12 @@ def load_settings(
         if flag not in _TRUE | _FALSE:
             raise ConfigError(f"ORCH_REFUSAL_FALLBACK must be a boolean, got {raw!r}")
         values["refusal_fallback"] = flag in _TRUE
+    raw = env.get(ENV_PREFIX + "STRICT_SUBMIT")
+    if raw is not None:
+        flag = raw.strip().lower()
+        if flag not in _TRUE | _FALSE:
+            raise ConfigError(f"ORCH_STRICT_SUBMIT must be a boolean, got {raw!r}")
+        values["strict_submit"] = flag in _TRUE
     raw = env.get(ENV_PREFIX + "PRICES")
     if raw is not None:
         values["prices"] = {**DEFAULT_PRICES, **_parse_prices(raw)}

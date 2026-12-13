@@ -157,6 +157,7 @@ def run_case(
     session = CaseSession(view, **kwargs)
 
     cause: str
+    error_detail = ""
     turns = repairs = 0
     try:
         result = run_agent_loop(
@@ -185,6 +186,7 @@ def run_case(
         raise
     except LLMError as exc:
         cause = f"api_error: {type(exc).__name__}"
+        error_detail = str(exc)[:600]
     except Exception as exc:  # a bug must not lose the case; it is disclosed and traced
         cause = f"internal_error: {type(exc).__name__}: {exc}"[:300]
 
@@ -215,6 +217,7 @@ def run_case(
     trace.outcome(
         fallback=outcome.fallback,
         cause=outcome.cause,
+        error_detail=error_detail,
         options=outcome.options,
         soft_findings_accepted=outcome.soft_findings if not outcome.fallback else [],
         hard_findings_left=outcome.hard_findings,

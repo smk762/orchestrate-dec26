@@ -134,7 +134,7 @@ def test_happy_path(tmp_path: Path) -> None:
     )
     tools = {t["name"]: t for t in first.tools}
     assert [t["name"] for t in first.tools] == sorted(tools)
-    assert tools["submit_plan"]["strict"] is True and "strict" not in tools["lookup"]
+    assert "strict" not in tools["submit_plan"] and "strict" not in tools["lookup"]
 
 
 def test_parallel_calls_answered_in_one_message_in_order(tmp_path: Path) -> None:
@@ -348,3 +348,9 @@ def test_validator(schema: dict[str, Any], value: Any, fragment: str | None) -> 
         assert errors == []
     else:
         assert any(fragment in e for e in errors), errors
+
+
+def test_terminal_tool_is_strict_only_when_enabled(tmp_path: Path) -> None:
+    _, llm, _, _ = run([submit("s1", 1)], tmp_path, strict_submit=True)
+    tools = {t["name"]: t for t in llm.requests[0].tools}
+    assert tools["submit_plan"]["strict"] is True
