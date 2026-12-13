@@ -34,6 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--traces", type=Path, required=True, help="directory of <case_id>.jsonl traces")
     p.add_argument("--usage", type=Path, required=True, help="usage ledger JSONL of the run")
     p.add_argument("--expected", type=Path, help="worked answers CSV (sample_output.csv)")
+    p.add_argument(
+        "--require-all",
+        action="store_true",
+        help="fail every request that has no output row (use for the full run); by default only "
+        "cases present in the output are evaluated",
+    )
     p.add_argument("--judge", choices=JUDGE_MODES, default="off")
     p.add_argument("--max-spend-usd", type=float, help=f"judge spend cap (or {SPEND_ENV})")
     p.add_argument("--concurrency", type=int, default=None)
@@ -93,6 +99,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             max_spend_usd=cap,
             concurrency=args.concurrency or settings.concurrency,
             expected_csv=args.expected,
+            require_all=args.require_all,
         )
     except (SpendCapRequiredError, FileNotFoundError) as exc:
         print(f"evaluator: {exc}", file=sys.stderr)
@@ -116,7 +123,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         for v in sorted({c.verdict for c in result.cases})
     }
     print(
-        f"evaluator: {result.n_requests} cases {verdicts}; wrote "
+        f"evaluator: {result.n_requests} cases {verdicts}"
+        + (
+            f"; {result.requests_without_plan} request(s) have no plan"
+            if result.requests_without_plan
+            else ""
+        )
+        + "; wrote "
         + ", ".join(p.name for p in paths)
     )
     return 0

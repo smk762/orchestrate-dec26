@@ -51,10 +51,17 @@ class RunEvaluation:
     max_spend_usd: float | None = None
     judge_spent_usd: float = 0.0
     unjudged_cases: int = 0
+    total_requests: int | None = None  # requests in the request file; None means all evaluated
+    require_all: bool = False
 
     @property
     def n_requests(self) -> int:
         return len(self.cases)
+
+    @property
+    def requests_without_plan(self) -> int:
+        """Requests in the request file that were not evaluated for lack of an output row."""
+        return 0 if self.total_requests is None else max(0, self.total_requests - len(self.cases))
 
 
 def _missing_case(case_id: str) -> tuple[CaseEvaluation, None]:
@@ -80,8 +87,13 @@ def run_evaluation(
     concurrency: int = 1,
     expected_csv: Path | None = None,
     generated_on: str | None = None,
+    require_all: bool = False,
 ) -> RunEvaluation:
-    """Evaluate every request in ``requests_csv`` in order. Makes no API call unless live."""
+    """Evaluate the requests in ``requests_csv`` that have an output row, in order.
+
+    With ``require_all`` every request is evaluated and an absent plan fails its case. Makes no
+    API call unless the judge is live.
+    """
     if judge_mode not in JUDGE_MODES:
         raise ValueError(f"judge mode must be one of {JUDGE_MODES}, got {judge_mode!r}")
     if judge_mode == "live":
@@ -91,8 +103,9 @@ def run_evaluation(
             )
         if llm is None:
             raise ValueError("live judging needs an LLM client")
-    case_ids = read_request_ids(requests_csv)
+    all_ids = read_request_ids(requests_csv)
     plans, plan_errors = read_plans(output_csv)
+    case_ids = all_ids if require_all else [c for c in all_ids if c in plans or c in plan_errors]
     expected, _ = read_plans(expected_csv) if expected_csv is not None else ({}, {})
 
     evaluated: list[tuple[CaseEvaluation, CaseArtifacts | None]] = []
@@ -125,8 +138,10 @@ def run_evaluation(
         generated_on=generated_on or datetime.now(UTC).date().isoformat(),
         expected_file=Path(expected_csv).name if expected_csv is not None else None,
         max_spend_usd=max_spend_usd,
+        total_requests=len(all_ids),
+        require_all=require_all,
     )
-    result.extra_output_cases = sorted((set(plans) | set(plan_errors)) - set(case_ids))
+    result.extra_output_cases = sorted((set(plans) | set(plan_errors)) - set(all_ids))
 
     if judge_mode != "off":
         judge = Judge(

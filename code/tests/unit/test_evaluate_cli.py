@@ -107,3 +107,18 @@ def test_script_entry_point_runs(files: dict[str, Path]) -> None:
         capture_output=True, text=True, check=False, cwd=files["tmp"],
     )  # fmt: skip
     assert done.returncode == 2 and "spend cap" in done.stderr
+
+
+def test_require_all_flag_is_parsed() -> None:
+    assert (
+        not cli.build_parser()
+        .parse_args(["--output", "o", "--requests", "r", "--traces", "t", "--usage", "u"])
+        .require_all
+    )
+    assert (
+        cli.build_parser()
+        .parse_args(
+            ["--output", "o", "--requests", "r", "--traces", "t", "--usage", "u", "--require-all"]
+        )
+        .require_all
+    )

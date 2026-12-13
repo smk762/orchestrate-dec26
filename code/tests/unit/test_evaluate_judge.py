@@ -225,3 +225,30 @@ def test_judge_cannot_override_a_deterministic_fail() -> None:
     fail = [Finding("decision", "fail", "over_budget", "x")]
     assert decide_verdict(fail, 2.0)[0] == "fail"
     assert decide_verdict([], 0.5)[0] == "fail"
+
+
+def test_rubric_item_a_takes_sub_requests_from_the_question_only() -> None:
+    assert "pending result" not in JUDGE_SYSTEM
+    assert "only from the question text" in JUDGE_SYSTEM
+    assert "did not ask for" in JUDGE_SYSTEM
+
+
+def test_packet_says_overview_covers_copy() -> None:
+    ev, art = case_pair()
+    notes = build_packet(ev, art)["retrieval_coverage"]
+    assert "get_case_overview" in notes[0] and "needs no creative tool" in notes[0]
+    assert any("inspect_creative was not called" in n for n in notes)
+    ev2, art2 = evaluate_case(tiny_case(), tiny_plan(), trace("performance"))
+    assert "was not called" in build_packet(ev2, art2)["retrieval_coverage"][0]
+
+
+def test_not_applicable_items_are_excluded_from_the_mean() -> None:
+    partial = parse_judge_text(reply({"a": "2", "b": "n/a", "c": "1", "d": "n/a", "e": "2"}))
+    assert partial.mean == pytest.approx(5 / 3)
+    assert mean_for_verdict(partial) == pytest.approx(5 / 3)
+
+
+def test_all_not_applicable_judge_contributes_nothing() -> None:
+    result = parse_judge_text(reply(dict.fromkeys(RUBRIC_ITEMS, "n/a")))
+    assert result.mean is None and mean_for_verdict(result) is None
+    assert decide_verdict([], mean_for_verdict(result))[0] == "pass"

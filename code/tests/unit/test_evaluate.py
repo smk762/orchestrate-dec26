@@ -283,11 +283,11 @@ def test_good_proposed_test_is_clean() -> None:
 @pytest.mark.parametrize(
     ("change", "code", "severity"),
     [
-        ({"arms": ["only one"]}, "test_arms_missing", "fail"),
-        ({"varied": []}, "test_varied_missing", "fail"),
+        ({"arms": ["only one"]}, "comparison_incomplete", "fail"),
+        ({"varied": []}, "comparison_incomplete", "fail"),
         ({"varied": ["headline", "cta"]}, "test_varied_many", "warn"),
-        ({"held_fixed": []}, "test_held_fixed_missing", "warn"),
-        ({"decision_rule": None}, "test_rule_missing", "fail"),
+        ({"held_fixed": []}, "comparison_incomplete", "fail"),
+        ({"decision_rule": None}, "comparison_incomplete", "fail"),
         ({"decision_rule": "Switch if cost per signup falls."}, "test_rule_secondary", "warn"),
         ({"decision_rule": "Switch if the uninstall rate is fine."}, "test_rule_primary", "warn"),
         ({"estimated_cost_usd": 30}, "test_cost_fields_partial", "warn"),
@@ -521,3 +521,25 @@ def test_quotes_in_evidence_details_do_not_demand_creative_retrieval() -> None:
     data["evidence_refs"][0]["detail"] = 'The limit says "Max $50" at 00:03–00:04.'
     ev = evaluate(Plan.model_validate(data))
     assert "creative_not_retrieved" not in codes(ev)
+
+
+def test_copy_quotes_are_covered_by_the_overview() -> None:
+    plan = tiny_plan(rationale='The headline "Save big today" and CTA "Install now" win.')
+    assert "creative_not_retrieved" not in codes(evaluate(plan))
+    assert "creative_not_retrieved" not in codes(evaluate(plan, trace(*BASE_ROLES)))
+
+
+def test_image_detail_needs_inspection_but_segments_do_not_cover_it() -> None:
+    plan = tiny_plan(rationale="The opening frame shows a dark background with a logo.")
+    assert "creative_not_retrieved" in codes(evaluate(plan), "warn")
+    assert "creative_not_retrieved" in codes(evaluate(plan, trace(*BASE_ROLES, "segments")))
+    assert "creative_not_retrieved" not in codes(evaluate(plan, trace(*BASE_ROLES, "creative")))
+
+
+def test_analyzed_comparison_needs_varied_and_held_fixed() -> None:
+    for field_name in ("varied", "held_fixed"):
+        comp = analyzed() | {field_name: []}
+        ev = evaluate(tiny_plan(comparisons=[comp]), trace(*BASE_ROLES, "comparisons"))
+        assert "comparison_incomplete" in codes(ev, "fail")
+    ok = evaluate(tiny_plan(comparisons=[analyzed()]), trace(*BASE_ROLES, "comparisons"))
+    assert "comparison_incomplete" not in codes(ok)
