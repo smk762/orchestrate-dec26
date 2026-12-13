@@ -42,7 +42,8 @@ output and the rules that guard it must be fixed before that logic exists.
 
 - Contract changes are made in one module and exercised by the sample-output integration test.
 - Dataset updates need a manifest regeneration in the same commit.
-- Agent and evaluator entry points exist but exit with status 2 until implemented.
+- Agent and evaluator entry points were stubs when this was written; both are implemented now
+  (ADR 0004 and ADR 0005).
 
 ## Status
 

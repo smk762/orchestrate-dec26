@@ -23,7 +23,10 @@ small `LLMClient` protocol (`campaign_agent/llm.py`).
 - The loop executes every `tool_use` block of a turn, answers them all in one user message in
   order, and returns handler errors, unknown tools and schema-invalid arguments as `is_error`
   results instead of raising.
-- The plan is submitted through a terminal tool marked `strict: true`. Because a call cannot be
+- The plan is submitted through a terminal tool. It was designed as `strict: true`, but the first
+  live call was rejected ("compiled grammar is too large") for the submit schema, so strict mode is
+  now a setting (`ORCH_STRICT_SUBMIT`, default off) and the loop validates the arguments against
+  the schema itself (amended 2026-12-13, issue #19). Because a call cannot be
   forced, the prompt tells the model to submit through it; a turn that ends without a call gets one
   reminder, then fails with a typed cause.
 - A `check` callback validates the submission. Violations go back as an `is_error` result naming
