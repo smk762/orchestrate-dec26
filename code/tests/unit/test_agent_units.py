@@ -461,6 +461,8 @@ def test_run_case_falls_back_with_cause(script: Any, cause: str, tmp_path: Path)
     assert cause in outcome.plan.rationale
     final = read_trace(tmp_path / "case_t.jsonl")[-1]
     assert final["event"] == "outcome" and final["fallback"] is True
+    # The API's own message is kept in the trace (not in the client-facing rationale).
+    assert ("slow down" in final["error_detail"]) == cause.startswith("api_error")
 
 
 def test_run_case_falls_back_when_hard_findings_remain(tmp_path: Path) -> None:

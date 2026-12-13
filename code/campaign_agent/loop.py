@@ -260,7 +260,7 @@ def run_agent_loop(
         terminal_tool_name, terminal_tool_description, terminal_tool_schema, lambda _a: None
     )
     definitions = sorted(
-        [*(t.to_api() for t in registry.tools()), terminal.to_api(strict=True)],
+        [*(t.to_api() for t in registry.tools()), terminal.to_api(strict=settings.strict_submit)],
         key=lambda d: d["name"],
     )
     content = (

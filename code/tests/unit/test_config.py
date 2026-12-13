@@ -89,3 +89,10 @@ def test_dotenv_loaded_without_overriding(tmp_path: Path, monkeypatch: pytest.Mo
     assert "sk-ant" not in repr(s)
     monkeypatch.delenv("ORCH_MAX_TURNS")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+def test_strict_submit_defaults_off_and_reads_env() -> None:
+    assert load_settings({}, dotenv_path=None).strict_submit is False
+    assert load_settings({"ORCH_STRICT_SUBMIT": "true"}, dotenv_path=None).strict_submit is True
+    with pytest.raises(ConfigError):
+        load_settings({"ORCH_STRICT_SUBMIT": "maybe"}, dotenv_path=None)
