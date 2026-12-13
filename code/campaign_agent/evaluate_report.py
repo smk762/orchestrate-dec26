@@ -65,6 +65,9 @@ def summarize(run: RunEvaluation) -> dict[str, Any]:
     repairs = Counter(c.repair_rounds for c in cases)
     summary: dict[str, Any] = {
         "cases": len(cases),
+        "requests_in_file": run.total_requests if run.total_requests is not None else len(cases),
+        "requests_without_plan": run.requests_without_plan,
+        "require_all": run.require_all,
         "verdicts": {v: verdicts.get(v, 0) for v in VERDICTS},
         "findings_by_code": dict(sorted(by_code.items())),
         "by_objective": dict(sorted(objectives.items())),
@@ -182,6 +185,18 @@ def _table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[str]:
     return out
 
 
+def _coverage_lines(run: RunEvaluation, s: Mapping[str, Any]) -> list[str]:
+    if run.require_all:
+        return ["- Coverage: strict (`--require-all`); every request in the file is evaluated."]
+    if s["requests_without_plan"]:
+        return [
+            f"- Coverage: partial run. {s['requests_without_plan']} of {s['requests_in_file']} "
+            "requests in the request file have no plan and were not evaluated; the tables below "
+            "count only the evaluated cases (`--require-all` fails absent cases instead)."
+        ]
+    return [f"- Coverage: all {s['requests_in_file']} requests in the file have a plan."]
+
+
 def render_evaluation_md(run: RunEvaluation) -> str:
     s = summarize(run)
     judge_text = "off (deterministic checks only)"
@@ -195,14 +210,15 @@ def render_evaluation_md(run: RunEvaluation) -> str:
     lines = [
         "# Evaluation",
         "",
-        f"- Requests: `{run.requests_file}`, {s['cases']} cases; output `{run.output_file}` "
-        f"with {s['cases_with_plan']} parsed plans"
+        f"- Requests: `{run.requests_file}`, {s['cases']} cases evaluated; output "
+        f"`{run.output_file}` with {s['cases_with_plan']} parsed plans"
         + (
             f"; {len(run.extra_output_cases)} output rows not in the requests"
             if run.extra_output_cases
             else ""
         )
         + ".",
+        *_coverage_lines(run, s),
         f"- Agent models seen in traces: {', '.join(run.agent_models) or 'none'}. "
         f"Judge model: {run.judge_model or 'none'}.",
         f"- Date: {run.generated_on}. Judge: {judge_text}.",

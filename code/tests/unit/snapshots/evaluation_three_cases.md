@@ -1,6 +1,7 @@
 # Evaluation
 
-- Requests: `requests.csv`, 3 cases; output `output.csv` with 3 parsed plans.
+- Requests: `requests.csv`, 3 cases evaluated; output `output.csv` with 3 parsed plans.
+- Coverage: all 3 requests in the file have a plan.
 - Agent models seen in traces: claude-sonnet-5-5. Judge model: claude-haiku-5-5.
 - Date: 2026-12-13. Judge: live `claude-haiku-5-5`, spend cap $1, spent $0.0123.
 - Verdict rule: `fail`: any deterministic fail finding, a judge mean below 1.0, or a coded fallback with a hard cause. `pass_with_warnings`: no fail, and either a warn finding or a judge mean from 1.0 up to (not including) 1.5. `pass`: no fail, no warn, and a judge mean of at least 1.5 or the judge off. Stub (offline) judge scores never count.

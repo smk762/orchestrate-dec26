@@ -26,7 +26,6 @@ from campaign_agent.allocation import AllocationResult, solve, to_cents
 from campaign_agent.checker import Violation, check_plan
 from campaign_agent.claims import (
     SourceText,
-    extract_quotes,
     extract_timestamps,
     plan_text_fields,
     verify_plan_text,
@@ -273,6 +272,12 @@ def _test_inputs(info: TraceInfo) -> list[TestInputs]:
 # Evidence group
 
 _PEER_WORDS: Final = re.compile(r"\b(?:peers?|competitors?|competing)\b", re.IGNORECASE)
+# Detail only visible by looking at the creative (copy and CTA come with get_case_overview).
+_IMAGE_WORDS: Final = re.compile(
+    r"\b(?:images?|frames?|thumbnails?|visuals?|on-screen|screenshots?|backgrounds?|logos?|"
+    r"overlays?|photos?|footage|shots?)\b",
+    re.IGNORECASE,
+)
 
 
 def _agent_text(plan: Plan) -> dict[str, str]:
@@ -360,18 +365,26 @@ def _evidence(
             "was never called.",
             src=[c.comparison_id or "" for c in analyzed],
         )
-    has_time = any(extract_timestamps(t) for t in _agent_text(plan).values())
-    has_quote = any(extract_quotes(t) for t in _agent_text(plan).values())
-    creative_claim = bool(plan.creative_recommendations) or has_quote
-    if (has_time or creative_claim) and not (
-        _retrieved(info, "segments", before) or _retrieved(info, "creative", before)
-    ):
-        what = "a timestamp" if has_time else "a creative claim"
+    agent_texts = list(_agent_text(plan).values())
+    has_time = any(extract_timestamps(t) for t in agent_texts)
+    has_image = any(_IMAGE_WORDS.search(t) for t in agent_texts)
+    # Copy and CTA quotes are covered by get_case_overview; only timestamps need segments or
+    # inspection, and image or frame detail needs inspection.
+    has_segments = bool(_retrieved(info, "segments", before))
+    has_inspection = bool(_retrieved(info, "creative", before))
+    if has_time and not (has_segments or has_inspection):
         add(
             "warn",
             "creative_not_retrieved",
-            f"The plan makes {what} but neither {TOOL_NAMES['segments']} nor "
+            f"The plan cites a video timestamp but neither {TOOL_NAMES['segments']} nor "
             f"{TOOL_NAMES['creative']} was called.",
+        )
+    elif has_image and not has_inspection:
+        add(
+            "warn",
+            "creative_not_retrieved",
+            f"The plan describes an image or frame detail but {TOOL_NAMES['creative']} "
+            "was not called.",
         )
     peer_ids = [a.ad_id for a in case.ads if a.is_peer]
     leans_on_peer = bool(_PEER_WORDS.search(text)) or any(
@@ -547,6 +560,18 @@ def _reasoning_comparisons(
     for i, comp in enumerate(plan.comparisons):
         where = f"comparisons[{i}]"
         if comp.status == "analyzed":
+            for field_name, value in (("varied", comp.varied), ("held_fixed", comp.held_fixed)):
+                if not [v for v in value if v.strip()]:
+                    out.append(
+                        Finding(
+                            "reasoning",
+                            "fail",
+                            "comparison_incomplete",
+                            f"{where}: an analyzed comparison must name {field_name}.",
+                            seq,
+                            (comp.comparison_id or "",) if comp.comparison_id else (),
+                        )
+                    )
             out.extend(_analyzed(view, comp, where, opts, seq))
         else:
             out.extend(_proposed(view, comp, where, seq))
@@ -585,18 +610,18 @@ def _proposed(view: CaseView, comp: Comparison, where: str, seq: tuple[int, ...]
         out.append(Finding("reasoning", sev, code, f"{where}: {msg}", seq))
 
     if len([a for a in comp.arms if a.strip()]) < 2:
-        add("fail", "test_arms_missing", "a proposed test needs at least two arms.")
-    if not comp.varied:
-        add("fail", "test_varied_missing", "no varied element is named.")
+        add("fail", "comparison_incomplete", "a proposed test needs at least two arms.")
+    if not [v for v in comp.varied if v.strip()]:
+        add("fail", "comparison_incomplete", "no varied element is named.")
     elif len(comp.varied) > 1:
         add(
             "warn", "test_varied_many", f"{len(comp.varied)} elements vary; one cannot be credited."
         )
-    if not comp.held_fixed:
-        add("warn", "test_held_fixed_missing", "held_fixed is empty.")
+    if not [v for v in comp.held_fixed if v.strip()]:
+        add("fail", "comparison_incomplete", "held_fixed is empty.")
     rule = (comp.decision_rule or "").strip()
     if not rule:
-        add("fail", "test_rule_missing", "there is no decision rule.")
+        add("fail", "comparison_incomplete", "there is no decision rule.")
     else:
         if not _mentions_primary(rule, view):
             add(

@@ -24,7 +24,14 @@ engine under the options the agent declared, comparison figures against `analyze
 proposed-test design and arithmetic, quotes and timestamps via `claims`) and decision
 (`check_plan`, secondary-limit funding, solver agreement, declared options, coded fallbacks).
 Each finding has a severity (fail, warn, info), a short code and the trace step numbers or source
-ids it refers to. Tool names live in one mapping, `TOOL_NAMES`, and every missing or unknown
+ids it refers to. Retrieval is checked by what a tool returns: ad copy and CTA text come with
+`get_case_overview`, so only a video timestamp (needs `get_video_segments` or `inspect_creative`)
+or an image or frame detail (needs `inspect_creative`) raises `creative_not_retrieved`. An
+analyzed comparison with no `varied` or `held_fixed`, and a proposed test with fewer than two
+arms, no `varied`, no `held_fixed` or no decision rule, are fails with one code,
+`comparison_incomplete`. By default only the requests that have an output row are evaluated and
+the report states how many have no plan; `--require-all` (the full run) fails every absent case.
+Tool names live in one mapping, `TOOL_NAMES`, and every missing or unknown
 input becomes a finding instead of an error.
 
 A judge (`evaluate_judge.py`, `claude-haiku-5-5` through `LLMClient`, category `judge`) then
@@ -32,7 +39,10 @@ scores five rubric items 0, 1 or 2, or n/a, with a one-sentence reason each. It 
 packet that code builds: the question, objective, limit and budget, the final plan, the engine's
 candidate table under the declared options, the options the agent set and the solver ties, the
 tools called in order with their arguments, short excerpts of what the creative and segment tools
-returned (at most 500 characters each, six calls), and the deterministic findings. It does not see
+returned (at most 500 characters each, six calls), a `retrieval_coverage` note saying which
+tool results cover which kind of claim (copy and CTA from the overview), and the deterministic
+findings. Sub-requests for rubric item (a) come from the question text only, and items marked n/a
+are left out of the mean (all five n/a means the judge adds nothing to the verdict). It does not see
 full tool results, the raw dataset, the agent's reasoning or any other case. The rubric is a
 stable system block so it can be cached; the packet is the user message. Output is requested with
 a JSON schema (`output_config.format`) rather than a forced tool call, because forced tool choice

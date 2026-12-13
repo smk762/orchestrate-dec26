@@ -14,6 +14,7 @@ from campaign_agent.cutoff import visible_at
 from campaign_agent.evaluate import TOOL_NAMES, evaluate_case, load_trace
 from campaign_agent.evaluate_cli import main
 from campaign_agent.evaluate_judge import build_packet, packet_text
+from campaign_agent.evaluate_report import render_evaluation_md, summarize
 from campaign_agent.evaluate_run import RunEvaluation, run_evaluation
 from campaign_agent.llm import ScriptedLLM, text_response
 from campaign_agent.repository import Repository
@@ -262,3 +263,33 @@ def test_missing_trace_and_fallback_on_real_cases(
         f.code == "coded_fallback" and f.severity == "fail" for f in second.findings
     )
     assert TOOL_NAMES["submit"] not in [s.name for s in second.steps]
+
+
+def test_partial_run_evaluates_present_cases_unless_require_all(
+    tmp_path: Path, repo: Repository, dataset: Path, sample_ids: list[str]
+) -> None:
+    present, absent = sample_ids[:2], sample_ids[2:4]
+    output, traces, _ = write_run(tmp_path, repo, present)
+    requests = requests_subset(
+        dataset / "sample_marketing_requests.csv", present + absent, tmp_path / "r.csv"
+    )
+
+    def run(require_all: bool) -> RunEvaluation:
+        return run_evaluation(
+            requests_csv=requests, output_csv=output, traces_dir=traces, repo=repo,
+            settings=Settings(), require_all=require_all,
+        )  # fmt: skip
+
+    partial = run(False)
+    assert [c.case_id for c in partial.cases] == present
+    assert partial.requests_without_plan == 2 and partial.total_requests == 4
+    text = render_evaluation_md(partial)
+    assert "2 of 4 requests" in text and "plan_missing" not in text
+    assert summarize(partial)["cases"] == 2
+
+    strict = run(True)
+    assert [c.case_id for c in strict.cases] == present + absent
+    assert strict.requests_without_plan == 0
+    assert all(c.verdict == "fail" for c in strict.cases[2:])
+    assert "plan_missing" in summarize(strict)["findings_by_code"]
+    assert "--require-all" in render_evaluation_md(strict)
